@@ -1,0 +1,5 @@
+celery
+redis
+langchain
+langchain-openai
+langgraph
