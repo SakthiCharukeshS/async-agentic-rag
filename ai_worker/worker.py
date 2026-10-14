@@ -1,6 +1,6 @@
 from celery import Celery
-import time
 import os
+from graph.workflow import app as langgraph_app
 
 CELERY_BROKER = os.getenv("CELERY_BROKER_URL", "redis://localhost:6379/0")
 celery_app = Celery("ai_tasks", broker=CELERY_BROKER, backend=CELERY_BROKER)
@@ -9,10 +9,13 @@ celery_app = Celery("ai_tasks", broker=CELERY_BROKER, backend=CELERY_BROKER)
 def run_langgraph_agent(query: str):
     print(f"\n--- WORKER PICKED UP TASK: {query} ---")
     
-    # Simulating the heavy AI LangGraph execution time (15 seconds)
-    time.sleep(15) 
+    # Feed the user's question into LangGraph
+    inputs = {"question": query}
     
-    mock_report = f"Here is your AI generated report about: '{query}'. It is fully researched."
+    # Run the graph (this will search the web, then write the report)
+    final_state = langgraph_app.invoke(inputs)
+    
     print("--- WORKER FINISHED TASK ---\n")
     
-    return mock_report
+    # Return the final generated text back to Redis
+    return final_state["final_report"]
