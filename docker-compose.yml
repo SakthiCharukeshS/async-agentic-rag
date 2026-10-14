@@ -22,10 +22,11 @@ services:
     command: celery -A worker.celery_app worker --loglevel=info
     depends_on:
       - redis
+    env_file:
+      - .env
     environment:
       - CELERY_BROKER_URL=redis://redis:6379/0
       - CELERY_RESULT_BACKEND=redis://redis:6379/0
-      - OPENAI_API_KEY=your_api_key_here
 
   nginx:
     image: nginx:alpine
