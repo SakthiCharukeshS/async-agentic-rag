@@ -1,21 +1,24 @@
-from celery import Celery
 import os
+
+from celery import Celery
+
 from graph.workflow import app as langgraph_app
 
-CELERY_BROKER = os.getenv("CELERY_BROKER_URL", "redis://localhost:6379/0")
-celery_app = Celery("ai_tasks", broker=CELERY_BROKER, backend=CELERY_BROKER)
+BROKER = os.getenv("CELERY_BROKER_URL", "redis://localhost:6379/0")
+BACKEND = os.getenv("CELERY_RESULT_BACKEND", "redis://localhost:6379/1")
+
+celery_app = Celery("ai_tasks", broker=BROKER, backend=BACKEND)
+celery_app.conf.update(
+    task_track_started=True,   # exposes a STARTED state to the status endpoint
+    result_expires=3600,       # results vanish from Redis after 1 hour
+    task_soft_time_limit=120,  # stop runaway LLM/search calls
+    task_time_limit=150,
+)
+
 
 @celery_app.task(name="run_langgraph_agent")
 def run_langgraph_agent(query: str):
     print(f"\n--- WORKER PICKED UP TASK: {query} ---")
-    
-    # Feed the user's question into LangGraph
-    inputs = {"question": query}
-    
-    # Run the graph (this will search the web, then write the report)
-    final_state = langgraph_app.invoke(inputs)
-    
+    final_state = langgraph_app.invoke({"question": query})
     print("--- WORKER FINISHED TASK ---\n")
-    
-    # Return the final generated text back to Redis
     return final_state["final_report"]
