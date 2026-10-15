@@ -1,6 +1,7 @@
 celery
 redis
 langchain
+langchain-community
 langchain-groq
 langgraph
 tavily-python

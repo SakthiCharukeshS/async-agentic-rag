@@ -26,7 +26,9 @@ services:
       - .env
     environment:
       - CELERY_BROKER_URL=redis://redis:6379/0
-      - CELERY_RESULT_BACKEND=redis://redis:6379/0
+      - CELERY_RESULT_BACKEND=redis://redis:6379/
+      - TAVILY-API-KEY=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
+      - GROQ-API-KEY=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
 
   nginx:
     image: nginx:alpine
