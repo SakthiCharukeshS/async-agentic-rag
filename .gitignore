@@ -1,13 +1,16 @@
-# Environments
+# Secrets - never commit
 .env
-.venv
-env/
-venv/
+.env.*
+!.env.example
 
 # Python
+.venv/
+venv/
+env/
 __pycache__/
 *.pyc
 *.pyo
 
 # OS
 .DS_Store
+Thumbs.db
