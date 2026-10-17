@@ -34,3 +34,7 @@ def get_status(task_id: str):
     if result.state == "STARTED":
         return {"task_id": task_id, "status": "Running"}
     return {"task_id": task_id, "status": "Queued"}
+
+@app.get("/health")
+def health():
+    return {"status": "ok"}
