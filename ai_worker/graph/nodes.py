@@ -50,3 +50,15 @@ def generate_report(state: AgentState):
     )
     response = get_llm().invoke(prompt)
     return {"final_report": response.content}
+
+def grade_results(state: AgentState):
+    """Skeleton for the self-correction loop: are the web results good enough?
+    Not wired into the graph yet."""
+    print("--- NODE: GRADING SEARCH RESULTS ---")
+    prompt = (
+        f"Question: {state['question']}\n\nSearch results:\n{state['web_results']}\n\n"
+        "Do these results contain enough relevant information to answer the question? "
+        "Reply with only 'yes' or 'no'."
+    )
+    answer = get_llm().invoke(prompt).content.strip().lower()
+    return {"results_ok": answer.startswith("yes")}
