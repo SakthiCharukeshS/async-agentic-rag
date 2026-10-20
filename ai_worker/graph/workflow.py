@@ -1,7 +1,9 @@
 from langgraph.graph import StateGraph, END
 
 from .nodes import (
+    MAX_REPORT_RETRIES,
     MAX_RETRIES,
+    check_report,
     generate_report,
     grade_results,
     rewrite_query,
@@ -17,6 +19,13 @@ def route_after_grade(state: AgentState) -> str:
     return "rewrite_query"
 
 
+def route_after_check(state: AgentState) -> str:
+    """Report is grounded, or drafts used up -> finish. Otherwise write another draft."""
+    if state.get("grounded") or state.get("report_attempts", 0) > MAX_REPORT_RETRIES:
+        return END
+    return "generate_report"
+
+
 # 1. Initialize State
 workflow = StateGraph(AgentState)
 
@@ -25,8 +34,11 @@ workflow.add_node("search_web", search_web)
 workflow.add_node("grade_results", grade_results)
 workflow.add_node("rewrite_query", rewrite_query)
 workflow.add_node("generate_report", generate_report)
+workflow.add_node("check_report", check_report)
 
-# 3. Connect the Flow:  search -> grade -> (report | rewrite -> search ...)
+# 3. Connect the Flow:
+#    search -> grade -> (report | rewrite -> search ...)
+#    report -> fact-check -> (done | report again)
 workflow.set_entry_point("search_web")
 workflow.add_edge("search_web", "grade_results")
 workflow.add_conditional_edges(
@@ -35,7 +47,12 @@ workflow.add_conditional_edges(
     {"generate_report": "generate_report", "rewrite_query": "rewrite_query"},
 )
 workflow.add_edge("rewrite_query", "search_web")
-workflow.add_edge("generate_report", END)
+workflow.add_edge("generate_report", "check_report")
+workflow.add_conditional_edges(
+    "check_report",
+    route_after_check,
+    {"generate_report": "generate_report", END: END},
+)
 
 # 4. Compile it into an app
 app = workflow.compile()
