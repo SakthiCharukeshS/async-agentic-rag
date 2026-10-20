@@ -21,4 +21,10 @@ def run_langgraph_agent(query: str):
     print(f"\n--- WORKER PICKED UP TASK: {query} ---")
     final_state = langgraph_app.invoke({"question": query})
     print("--- WORKER FINISHED TASK ---\n")
-    return final_state["final_report"]
+    return {
+        "report": final_state["final_report"],
+        "sources": final_state.get("sources", []),
+        "grounded": final_state.get("grounded", False),
+        "unsupported_claims": final_state.get("unsupported_claims", ""),
+        "queries_tried": final_state.get("queries_tried", []),
+    }
