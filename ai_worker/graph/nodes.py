@@ -10,7 +10,8 @@ from .state import AgentState
 # (free/developer tier). Override with GROQ_MODEL in .env if this one is retired.
 GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-20b")
 
-MAX_RETRIES = 2  # how many times we may rewrite the query before giving up
+MAX_RETRIES = 2         # how many times we may rewrite the query before giving up
+MAX_REPORT_RETRIES = 1  # how many times we may rewrite the report after a failed fact-check
 
 
 def _require_env(name: str) -> str:
@@ -41,7 +42,15 @@ def search_web(state: AgentState):
     response = get_tavily().search(query=query, max_results=5)
     results = response.get("results", [])
     web_results = "\n\n".join(f"Source: {r['url']}\n{r['content']}" for r in results)
-    return {"web_results": web_results, "search_query": query}
+    tried = list(state.get("queries_tried", []))
+    if query not in tried:
+        tried.append(query)
+    return {
+        "web_results": web_results,
+        "sources": [r["url"] for r in results],
+        "search_query": query,
+        "queries_tried": tried,
+    }
 
 
 def grade_results(state: AgentState):
@@ -59,12 +68,16 @@ def grade_results(state: AgentState):
 
 
 def rewrite_query(state: AgentState):
-    """Write a better search query after a weak result, and count the retry."""
+    """Write a clearly different search query after a weak result, and count the retry."""
     print("--- NODE: REWRITING SEARCH QUERY ---")
+    tried = state.get("queries_tried") or [state.get("search_query", state["question"])]
+    tried_text = "\n".join(f"- {q}" for q in tried)
     prompt = (
         f"The question is: {state['question']}\n"
-        f"This search query gave weak results: {state.get('search_query', state['question'])}\n"
-        "Write one better web search query (different keywords, more specific). "
+        f"These search queries already gave weak results:\n{tried_text}\n"
+        "Write ONE new web search query that is clearly different from all of them: "
+        "use different keywords, a different angle (for example an official source, an "
+        "organisation name, or an alternative spelling), or a broader or narrower scope. "
         "Reply with only the query text."
     )
     new_query = get_llm().invoke(prompt).content.strip().strip('"')
@@ -79,15 +92,49 @@ def generate_report(state: AgentState):
             "\nThe search results may be incomplete. Say clearly what could not be "
             "confirmed from the sources.\n"
         )
+    feedback = ""
+    if state.get("unsupported_claims"):
+        feedback = (
+            "\nA fact-check of your previous draft found the problems below. Remove or "
+            "correct them, and do not repeat them:\n"
+            f"{state['unsupported_claims']}\n"
+        )
     prompt = (
         f"Write a short, professional research report answering: {state['question']}\n\n"
         "Rules:\n"
         "- Use ONLY the sources below. Do not add facts from memory.\n"
         "- Do not invent an author, audience, or date.\n"
         "- If sources disagree or a detail is missing, say so instead of guessing.\n"
+        "- If two figures conflict, point out the conflict.\n"
         "- Cite the source URL next to each claim.\n"
-        f"{caveat}\n"
+        f"{caveat}{feedback}\n"
         f"Sources:\n{state['web_results']}"
     )
     response = get_llm().invoke(prompt)
-    return {"final_report": response.content}
+    return {
+        "final_report": response.content,
+        "report_attempts": state.get("report_attempts", 0) + 1,
+    }
+
+
+def check_report(state: AgentState):
+    """Fact-check the report against the sources it was written from."""
+    print("--- NODE: CHECKING REPORT AGAINST SOURCES ---")
+    prompt = (
+        "You are a strict fact-checker.\n\n"
+        f"Sources:\n{state['web_results']}\n\n"
+        f"Report:\n{state['final_report']}\n\n"
+        "Check every factual claim in the report against the sources. A claim is "
+        "unsupported if the sources do not state it, or if the report states it more "
+        "strongly than the sources do. Also flag figures in the report that conflict "
+        "with each other.\n"
+        "Reply in exactly this format. If everything is supported:\n"
+        "VERDICT: OK\n"
+        "Otherwise:\n"
+        "VERDICT: ISSUES\n"
+        "- <each unsupported or conflicting claim, one per line>"
+    )
+    reply = get_llm().invoke(prompt).content.strip()
+    first_line = reply.splitlines()[0].upper() if reply else ""
+    grounded = "VERDICT: OK" in first_line
+    return {"grounded": grounded, "unsupported_claims": "" if grounded else reply}
