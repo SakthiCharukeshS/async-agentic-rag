@@ -10,6 +10,8 @@ from .state import AgentState
 # (free/developer tier). Override with GROQ_MODEL in .env if this one is retired.
 GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-20b")
 
+MAX_RETRIES = 2  # how many times we may rewrite the query before giving up
+
 
 def _require_env(name: str) -> str:
     value = os.getenv(name)
@@ -34,31 +36,58 @@ def get_tavily() -> TavilyClient:
 
 
 def search_web(state: AgentState):
-    print("--- NODE: SEARCHING THE WEB ---")
-    response = get_tavily().search(query=state["question"], max_results=3)
+    query = state.get("search_query") or state["question"]
+    print(f"--- NODE: SEARCHING THE WEB: {query!r} ---")
+    response = get_tavily().search(query=query, max_results=5)
     results = response.get("results", [])
     web_results = "\n\n".join(f"Source: {r['url']}\n{r['content']}" for r in results)
-    return {"web_results": web_results}
+    return {"web_results": web_results, "search_query": query}
+
+
+def grade_results(state: AgentState):
+    """Ask the LLM whether the search results are good enough to answer the question."""
+    print("--- NODE: GRADING SEARCH RESULTS ---")
+    if not state.get("web_results", "").strip():
+        return {"results_ok": False}  # nothing came back, no need to ask the LLM
+    prompt = (
+        f"Question: {state['question']}\n\nSearch results:\n{state['web_results']}\n\n"
+        "Do these results contain enough relevant, specific information to answer the "
+        "question? Reply with only 'yes' or 'no'."
+    )
+    answer = get_llm().invoke(prompt).content.strip().lower()
+    return {"results_ok": answer.startswith("yes")}
+
+
+def rewrite_query(state: AgentState):
+    """Write a better search query after a weak result, and count the retry."""
+    print("--- NODE: REWRITING SEARCH QUERY ---")
+    prompt = (
+        f"The question is: {state['question']}\n"
+        f"This search query gave weak results: {state.get('search_query', state['question'])}\n"
+        "Write one better web search query (different keywords, more specific). "
+        "Reply with only the query text."
+    )
+    new_query = get_llm().invoke(prompt).content.strip().strip('"')
+    return {"search_query": new_query, "retries": state.get("retries", 0) + 1}
 
 
 def generate_report(state: AgentState):
     print("--- NODE: GENERATING AI REPORT ---")
+    caveat = ""
+    if not state.get("results_ok"):
+        caveat = (
+            "\nThe search results may be incomplete. Say clearly what could not be "
+            "confirmed from the sources.\n"
+        )
     prompt = (
-        f"Write a short, professional research report on: {state['question']}\n\n"
-        f"Use only this factual data, and cite the source URLs you rely on:\n"
-        f"{state['web_results']}"
+        f"Write a short, professional research report answering: {state['question']}\n\n"
+        "Rules:\n"
+        "- Use ONLY the sources below. Do not add facts from memory.\n"
+        "- Do not invent an author, audience, or date.\n"
+        "- If sources disagree or a detail is missing, say so instead of guessing.\n"
+        "- Cite the source URL next to each claim.\n"
+        f"{caveat}\n"
+        f"Sources:\n{state['web_results']}"
     )
     response = get_llm().invoke(prompt)
     return {"final_report": response.content}
-
-def grade_results(state: AgentState):
-    """Skeleton for the self-correction loop: are the web results good enough?
-    Not wired into the graph yet."""
-    print("--- NODE: GRADING SEARCH RESULTS ---")
-    prompt = (
-        f"Question: {state['question']}\n\nSearch results:\n{state['web_results']}\n\n"
-        "Do these results contain enough relevant information to answer the question? "
-        "Reply with only 'yes' or 'no'."
-    )
-    answer = get_llm().invoke(prompt).content.strip().lower()
-    return {"results_ok": answer.startswith("yes")}
