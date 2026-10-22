@@ -12,6 +12,7 @@ GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-20b")
 
 MAX_RETRIES = 2         # how many times we may rewrite the query before giving up
 MAX_REPORT_RETRIES = 1  # how many times we may rewrite the report after a failed fact-check
+MAX_SOURCE_CHARS = 1000  # per search result; keeps prompts small (Groq free tier: 8K tokens/min)
 
 
 def _require_env(name: str) -> str:
@@ -26,9 +27,16 @@ def _require_env(name: str) -> str:
 
 # Lazy init: clients are created on first use, NOT at import time. A missing key now
 # fails one task with a clear message instead of crashing the whole worker on startup.
-@lru_cache(maxsize=1)
-def get_llm() -> ChatGroq:
-    return ChatGroq(model=GROQ_MODEL, api_key=_require_env("GROQ_API_KEY"), temperature=0.2)
+@lru_cache(maxsize=4)
+def get_llm(reasoning_effort: str = "") -> ChatGroq:
+    """reasoning_effort ("low"/"medium"/"high") only applies to gpt-oss models. Low effort
+    uses far fewer tokens, which suits simple yes/no and rewrite calls."""
+    kwargs = {}
+    if reasoning_effort and GROQ_MODEL.startswith("openai/gpt-oss"):
+        kwargs["reasoning_effort"] = reasoning_effort
+    return ChatGroq(
+        model=GROQ_MODEL, api_key=_require_env("GROQ_API_KEY"), temperature=0.2, **kwargs
+    )
 
 
 @lru_cache(maxsize=1)
@@ -41,7 +49,9 @@ def search_web(state: AgentState):
     print(f"--- NODE: SEARCHING THE WEB: {query!r} ---")
     response = get_tavily().search(query=query, max_results=5)
     results = response.get("results", [])
-    web_results = "\n\n".join(f"Source: {r['url']}\n{r['content']}" for r in results)
+    web_results = "\n\n".join(
+        f"Source: {r['url']}\n{r['content'][:MAX_SOURCE_CHARS]}" for r in results
+    )
     tried = list(state.get("queries_tried", []))
     if query not in tried:
         tried.append(query)
@@ -63,7 +73,7 @@ def grade_results(state: AgentState):
         "Do these results contain enough relevant, specific information to answer the "
         "question? Reply with only 'yes' or 'no'."
     )
-    answer = get_llm().invoke(prompt).content.strip().lower()
+    answer = get_llm("low").invoke(prompt).content.strip().lower()
     return {"results_ok": answer.startswith("yes")}
 
 
@@ -80,7 +90,7 @@ def rewrite_query(state: AgentState):
         "organisation name, or an alternative spelling), or a broader or narrower scope. "
         "Reply with only the query text."
     )
-    new_query = get_llm().invoke(prompt).content.strip().strip('"')
+    new_query = get_llm("low").invoke(prompt).content.strip().strip('"')
     return {"search_query": new_query, "retries": state.get("retries", 0) + 1}
 
 
@@ -134,7 +144,16 @@ def check_report(state: AgentState):
         "VERDICT: ISSUES\n"
         "- <each unsupported or conflicting claim, one per line>"
     )
-    reply = get_llm().invoke(prompt).content.strip()
+    response = get_llm().invoke(prompt)
+    reply = (response.content or "").strip()
+    meta = getattr(response, "response_metadata", None) or {}
+    print(f"--- CHECKER REPLY (finish_reason={meta.get('finish_reason')}): {reply[:300]!r} ---")
+
     first_line = reply.splitlines()[0].upper() if reply else ""
-    grounded = "VERDICT: OK" in first_line
-    return {"grounded": grounded, "unsupported_claims": "" if grounded else reply}
+    if "VERDICT: OK" in first_line:
+        return {"grounded": True, "unsupported_claims": "", "check_error": ""}
+    if "VERDICT: ISSUES" in reply.upper():
+        return {"grounded": False, "unsupported_claims": reply, "check_error": ""}
+    # No usable verdict: do NOT pretend we found problems. Say the check failed.
+    error = "fact-check reply was empty" if not reply else "fact-check reply was not in the expected format"
+    return {"grounded": False, "unsupported_claims": "", "check_error": error}

@@ -20,8 +20,13 @@ def route_after_grade(state: AgentState) -> str:
 
 
 def route_after_check(state: AgentState) -> str:
-    """Report is grounded, or drafts used up -> finish. Otherwise write another draft."""
-    if state.get("grounded") or state.get("report_attempts", 0) > MAX_REPORT_RETRIES:
+    """Finish if the report is grounded, the check gave no concrete issues to fix (for
+    example the check itself failed), or the drafts are used up. Otherwise redraft."""
+    if (
+        state.get("grounded")
+        or not state.get("unsupported_claims")
+        or state.get("report_attempts", 0) > MAX_REPORT_RETRIES
+    ):
         return END
     return "generate_report"
 
