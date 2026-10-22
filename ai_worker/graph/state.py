@@ -13,3 +13,4 @@ class AgentState(TypedDict, total=False):
     report_attempts: int     # how many drafts we have written
     grounded: bool           # did the fact-check say every claim is supported?
     unsupported_claims: str  # the fact-checker's list of problems (if any)
+    check_error: str         # why the fact-check could not give a verdict (if it couldn't)
