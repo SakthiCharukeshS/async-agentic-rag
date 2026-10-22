@@ -11,8 +11,8 @@ celery_app = Celery("ai_tasks", broker=BROKER, backend=BACKEND)
 celery_app.conf.update(
     task_track_started=True,   # exposes a STARTED state to the status endpoint
     result_expires=3600,       # results vanish from Redis after 1 hour
-    task_soft_time_limit=120,  # stop runaway LLM/search calls
-    task_time_limit=150,
+    task_soft_time_limit=240,  # stop runaway tasks (rate-limit waits can add a minute+)
+    task_time_limit=270,
 )
 
 
@@ -26,5 +26,6 @@ def run_langgraph_agent(query: str):
         "sources": final_state.get("sources", []),
         "grounded": final_state.get("grounded", False),
         "unsupported_claims": final_state.get("unsupported_claims", ""),
+        "check_error": final_state.get("check_error", ""),
         "queries_tried": final_state.get("queries_tried", []),
     }
