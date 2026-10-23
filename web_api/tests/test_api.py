@@ -28,3 +28,14 @@ def test_failed_task_returns_error():
         body = client.get("/status/abc").json()
     assert body["status"] == "Failed"
     assert "boom" in body["error"]
+
+
+def test_completed_task_returns_structured_result():
+    result = {"report": "R", "sources": ["https://x.com"], "grounded": True,
+              "unsupported_claims": "", "queries_tried": ["q"]}
+    fake = MagicMock(state="SUCCESS", result=result)
+    with patch.object(main, "AsyncResult", return_value=fake):
+        body = client.get("/status/abc").json()
+    assert body["status"] == "Completed"
+    assert body["result"]["report"] == "R"
+    assert body["result"]["grounded"] is True
