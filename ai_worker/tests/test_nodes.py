@@ -8,3 +8,4 @@ def test_missing_key_gives_clear_error(monkeypatch):
     nodes.get_tavily.cache_clear()
     with pytest.raises(RuntimeError, match="TAVILY_API_KEY"):
         nodes.get_tavily()
+
