@@ -27,5 +27,7 @@ def run_langgraph_agent(query: str):
         "grounded": final_state.get("grounded", False),
         "unsupported_claims": final_state.get("unsupported_claims", ""),
         "check_error": final_state.get("check_error", ""),
+        "truncated": final_state.get("report_truncated", False),
         "queries_tried": final_state.get("queries_tried", []),
+        
     }

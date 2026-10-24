@@ -14,3 +14,4 @@ class AgentState(TypedDict, total=False):
     grounded: bool           # did the fact-check say every claim is supported?
     unsupported_claims: str  # the fact-checker's list of problems (if any)
     check_error: str         # why the fact-check could not give a verdict (if it couldn't)
+    report_truncated: bool   # True if the report hit the output limit and may be cut off
