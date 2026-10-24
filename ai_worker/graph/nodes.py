@@ -12,6 +12,7 @@ GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-20b")
 
 MAX_RETRIES = 2         # how many times we may rewrite the query before giving up
 MAX_REPORT_RETRIES = 1  # how many times we may rewrite the report after a failed fact-check
+CHECK_MAX_TOKENS = 2000  # output budget for the fact-check (reasoning tokens count against it)
 MAX_SOURCE_CHARS = 1000  # per search result; keeps prompts small (Groq free tier: 8K tokens/min)
 
 
@@ -28,12 +29,14 @@ def _require_env(name: str) -> str:
 # Lazy init: clients are created on first use, NOT at import time. A missing key now
 # fails one task with a clear message instead of crashing the whole worker on startup.
 @lru_cache(maxsize=4)
-def get_llm(reasoning_effort: str = "") -> ChatGroq:
+def get_llm(reasoning_effort: str = "", max_tokens: int = 0) -> ChatGroq:
     """reasoning_effort ("low"/"medium"/"high") only applies to gpt-oss models. Low effort
-    uses far fewer tokens, which suits simple yes/no and rewrite calls."""
+    uses far fewer tokens. max_tokens caps the output (0 = provider default)."""
     kwargs = {}
     if reasoning_effort and GROQ_MODEL.startswith("openai/gpt-oss"):
         kwargs["reasoning_effort"] = reasoning_effort
+    if max_tokens:
+        kwargs["max_tokens"] = max_tokens
     return ChatGroq(
         model=GROQ_MODEL, api_key=_require_env("GROQ_API_KEY"), temperature=0.2, **kwargs
     )
@@ -144,7 +147,7 @@ def check_report(state: AgentState):
         "VERDICT: ISSUES\n"
         "- <each unsupported or conflicting claim, one per line>"
     )
-    response = get_llm().invoke(prompt)
+    response = get_llm("low", CHECK_MAX_TOKENS).invoke(prompt)
     reply = (response.content or "").strip()
     meta = getattr(response, "response_metadata", None) or {}
     print(f"--- CHECKER REPLY (finish_reason={meta.get('finish_reason')}): {reply[:300]!r} ---")
@@ -155,5 +158,8 @@ def check_report(state: AgentState):
     if "VERDICT: ISSUES" in reply.upper():
         return {"grounded": False, "unsupported_claims": reply, "check_error": ""}
     # No usable verdict: do NOT pretend we found problems. Say the check failed.
-    error = "fact-check reply was empty" if not reply else "fact-check reply was not in the expected format"
+    if reply:
+        error = "fact-check reply was not in the expected format"
+    else:
+        error = f"fact-check reply was empty (finish_reason={meta.get('finish_reason')})"
     return {"grounded": False, "unsupported_claims": "", "check_error": error}

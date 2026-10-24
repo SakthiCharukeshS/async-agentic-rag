@@ -85,3 +85,33 @@ def test_reasoning_effort_only_sent_to_gpt_oss_models(monkeypatch):
         nodes.get_llm("low")
         assert "reasoning_effort" not in chat_groq.call_args.kwargs
     nodes.get_llm.cache_clear()
+
+
+def test_check_uses_low_reasoning_and_an_output_budget():
+    llm = MagicMock()
+    llm.invoke.return_value = MagicMock(content="VERDICT: OK")
+    state = {"web_results": "src", "final_report": "rep"}
+    with patch.object(nodes, "get_llm", return_value=llm) as get_llm:
+        nodes.check_report(state)
+    get_llm.assert_called_once_with("low", nodes.CHECK_MAX_TOKENS)
+
+
+def test_get_llm_passes_max_tokens(monkeypatch):
+    monkeypatch.setenv("GROQ_API_KEY", "k")
+    with patch.object(nodes, "ChatGroq") as chat_groq:
+        nodes.get_llm.cache_clear()
+        nodes.get_llm("low", 2000)
+        assert chat_groq.call_args.kwargs["max_tokens"] == 2000
+        nodes.get_llm.cache_clear()
+        nodes.get_llm("low")
+        assert "max_tokens" not in chat_groq.call_args.kwargs
+    nodes.get_llm.cache_clear()
+
+
+def test_empty_reply_error_mentions_finish_reason():
+    llm = MagicMock()
+    llm.invoke.return_value = MagicMock(content="", response_metadata={"finish_reason": "length"})
+    state = {"web_results": "src", "final_report": "rep"}
+    with patch.object(nodes, "get_llm", return_value=llm):
+        out = nodes.check_report(state)
+    assert "finish_reason=length" in out["check_error"]
