@@ -59,7 +59,7 @@ def fake_llm(grades, verdicts=("VERDICT: OK",)):
             return MagicMock(content=grades.pop(0))
         if "Reply with only the query text" in prompt:
             return MagicMock(content="better query")
-        if "strict fact-checker" in prompt:
+        if "fact-checker" in prompt:
             return MagicMock(content=verdicts.pop(0))
         return MagicMock(content="REPORT")
 

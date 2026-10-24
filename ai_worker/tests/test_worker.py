@@ -10,6 +10,7 @@ def test_task_returns_structured_result():
         "grounded": True,
         "unsupported_claims": "",
         "check_error": "",
+        "report_truncated": False,
         "queries_tried": ["q"],
     }
     with patch.object(worker.langgraph_app, "invoke", return_value=final_state):
@@ -19,3 +20,4 @@ def test_task_returns_structured_result():
     assert out["grounded"] is True
     assert out["check_error"] == ""
     assert out["queries_tried"] == ["q"]
+    assert out["truncated"] is False

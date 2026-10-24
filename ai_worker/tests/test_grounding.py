@@ -115,3 +115,21 @@ def test_empty_reply_error_mentions_finish_reason():
     with patch.object(nodes, "get_llm", return_value=llm):
         out = nodes.check_report(state)
     assert "finish_reason=length" in out["check_error"]
+
+def test_report_flagged_when_cut_off():
+    llm = MagicMock()
+    llm.invoke.return_value = MagicMock(content="partial", response_metadata={"finish_reason": "length"})
+    state = {"question": "q", "web_results": "src", "results_ok": True}
+    with patch.object(nodes, "get_llm", return_value=llm) as get_llm:
+        out = nodes.generate_report(state)
+    assert out["report_truncated"] is True
+    get_llm.assert_called_once_with("low", nodes.REPORT_MAX_TOKENS)
+
+
+def test_report_not_flagged_when_finished_normally():
+    llm = MagicMock()
+    llm.invoke.return_value = MagicMock(content="done", response_metadata={"finish_reason": "stop"})
+    state = {"question": "q", "web_results": "src", "results_ok": True}
+    with patch.object(nodes, "get_llm", return_value=llm):
+        out = nodes.generate_report(state)
+    assert out["report_truncated"] is False
